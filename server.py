@@ -6,8 +6,9 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock, Event
-from urllib.parse import urlencode, urlparse, parse_qs
-from html.parser import HTMLParser
+from urllib.parse import urlencode, urlparse
+from xml.etree import ElementTree
+from html import unescape
 import re
 import sqlite3
 import time
@@ -30,32 +31,21 @@ ACTIVE = {}
 STOP_EVENTS = {}
 WORKERS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ollama-job")
 
-class SearchParser(HTMLParser):
-    def __init__(self): super().__init__(); self.items=[]; self.current=None; self.capture=None; self.text=[]
-    def handle_starttag(self, tag, attrs):
-        a=dict(attrs); cls=a.get("class","").split()
-        if tag=="div" and "result__body" in cls: self.current={"title":"","url":"","snippet":""}
-        if self.current is not None and tag=="a" and "result__a" in cls: self.current["url"]=a.get("href",""); self.capture="title"; self.text=[]
-        elif self.current is not None and "result__snippet" in cls: self.capture="snippet"; self.text=[]
-    def handle_data(self,data):
-        if self.capture: self.text.append(data)
-    def handle_endtag(self,tag):
-        if self.capture=="title" and tag=="a": self.current["title"]=" ".join("".join(self.text).split()); self.capture=None
-        elif self.capture=="snippet" and tag in ("a","div"): self.current["snippet"]=" ".join("".join(self.text).split()); self.capture=None
-        if tag=="div" and self.current and self.current.get("title"): self.items.append(self.current); self.current=None
-
 def internet_lookup(query, want_images=False):
     q=" ".join(query.split())[:240]
     def fetch(url,timeout=6):
-        req=Request(url,headers={"User-Agent":"CyberDeckAI/1.0 (personal local assistant)"})
+        req=Request(url,headers={"User-Agent":"Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 Chrome/130 Safari/537.36"})
         with urlopen(req,timeout=timeout) as r: return r.read()
     def web():
-        p=SearchParser(); p.feed(fetch("https://html.duckduckgo.com/html/?"+urlencode({"q":q})).decode("utf-8","replace"))
+        raw=fetch("https://www.bing.com/search?"+urlencode({"q":q,"format":"rss"}))
+        root=ElementTree.fromstring(raw)
         out=[]
-        for x in p.items:
-            href=x["url"]; parsed=urlparse(href)
-            if "duckduckgo.com" in parsed.netloc: href=parse_qs(parsed.query).get("uddg",[href])[0]
-            if urlparse(href).scheme in ("http","https") and x["title"]: out.append({"title":x["title"],"url":href,"snippet":x["snippet"]})
+        for item in root.findall(".//item"):
+            title=" ".join((item.findtext("title") or "").split())
+            href=(item.findtext("link") or "").strip()
+            snippet=unescape(re.sub(r"<[^>]+>"," ",item.findtext("description") or ""))
+            snippet=" ".join(snippet.split())
+            if urlparse(href).scheme in ("http","https") and title: out.append({"title":title,"url":href,"snippet":snippet})
             if len(out)>=5: break
         return out
     def pics():
