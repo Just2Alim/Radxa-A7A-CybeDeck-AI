@@ -99,7 +99,7 @@ def run_job(job_id):
         sources,images=[],[]
         if web_search:
             query=messages[-1]["content"]
-            want_images=bool(re.search(r"картин|фото|изображ|picture|image|photo",query,re.I))
+            want_images=bool(re.search(r"картин|фот|изображ|picture|image|photo",query,re.I))
             sources,images=internet_lookup(query,want_images)
             with db_connect() as conn: conn.execute("UPDATE jobs SET sources=?,images=?,updated=? WHERE id=?",(json.dumps(sources,ensure_ascii=False),json.dumps(images,ensure_ascii=False),time.time(),job_id))
         if event.is_set(): return
