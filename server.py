@@ -82,7 +82,7 @@ def init_jobs():
         for name,decl in (("web_search","INTEGER NOT NULL DEFAULT 1"),("sources","TEXT NOT NULL DEFAULT '[]'"),("images","TEXT NOT NULL DEFAULT '[]'")):
             if name not in columns: conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} {decl}")
         # Keep only a tiny recovery window. The device never stores chat history long-term.
-        conn.execute("DELETE FROM jobs WHERE status IN ('completed','failed') AND updated < ?", (time.time() - 3600,))
+        conn.execute("DELETE FROM jobs WHERE status IN ('completed','failed','cancelled') AND updated < ?", (time.time() - 3600,))
         conn.execute("UPDATE jobs SET status='failed', error='Radxa перезапустилась во время генерации.', updated=? WHERE status IN ('queued','running')", (time.time(),))
 
 
@@ -126,10 +126,11 @@ def run_job(job_id):
                     break
         with db_connect() as conn:
             conn.execute("UPDATE jobs SET status=CASE WHEN status='cancelled' THEN status ELSE 'completed' END, updated=? WHERE id=?", (time.time(), job_id))
-            conn.execute("DELETE FROM jobs WHERE status IN ('completed','failed') AND updated < ?", (time.time() - 3600,))
+            conn.execute("DELETE FROM jobs WHERE status IN ('completed','failed','cancelled') AND updated < ?", (time.time() - 3600,))
     except Exception as exc:
         with db_connect() as conn:
-            conn.execute("UPDATE jobs SET status=CASE WHEN status='cancelled' THEN status ELSE 'failed' END, error=?, updated=? WHERE id=?", (str(exc)[:240], time.time(), job_id))
+            if event.is_set(): conn.execute("UPDATE jobs SET status='cancelled', updated=? WHERE id=? AND status!='completed'", (time.time(), job_id))
+            else: conn.execute("UPDATE jobs SET status='failed', error=?, updated=? WHERE id=?", (str(exc)[:240], time.time(), job_id))
     finally:
         with ACTIVE_LOCK: ACTIVE.pop(job_id,None); STOP_EVENTS.pop(job_id,None)
 
@@ -205,7 +206,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(request_id, str) or not request_id or len(request_id) > 100:
                     return self.send_json(400, {"error": "Неверный request_id"})
                 with JOBS_LOCK, db_connect() as conn:
-                    conn.execute("DELETE FROM jobs WHERE status IN ('completed','failed') AND updated < ?", (time.time() - 3600,))
+                    conn.execute("DELETE FROM jobs WHERE status IN ('completed','failed','cancelled') AND updated < ?", (time.time() - 3600,))
                     row = conn.execute("SELECT id,status FROM jobs WHERE request_id=?", (request_id,)).fetchone()
                     if row:
                         job_id, job_status = row["id"], row["status"]
