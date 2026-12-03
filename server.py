@@ -34,12 +34,13 @@ def db_connect():
 
 def init_jobs():
     with db_connect() as conn:
-        conn.execute("PRAGMA journal_mode=WAL")
+        # Runtime state lives in /run (RAM); avoid a separate WAL file.
+        conn.execute("PRAGMA journal_mode=MEMORY")
+        conn.execute("PRAGMA synchronous=OFF")
         conn.execute("CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, model TEXT NOT NULL, messages TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', created REAL NOT NULL, updated REAL NOT NULL)")
         # Keep only a tiny recovery window. The device never stores chat history long-term.
         conn.execute("DELETE FROM jobs WHERE status IN ('completed','failed') AND updated < ?", (time.time() - 3600,))
         conn.execute("UPDATE jobs SET status='failed', error='Radxa перезапустилась во время генерации.', updated=? WHERE status IN ('queued','running')", (time.time(),))
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
 def run_job(job_id):
